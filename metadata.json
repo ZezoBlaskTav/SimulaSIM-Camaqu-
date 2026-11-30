@@ -1,0 +1,6 @@
+{
+  "name": "SimulaSIM Camaquã — Simulador Normativo do Decreto SIM",
+  "description": "Simulador de cenários de aplicação, impactos jurídicos, registros e relatórios de conformidade normativa para a minuta do Decreto do Serviço de Inspeção Municipal (SIM) de Camaquã/RS.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
