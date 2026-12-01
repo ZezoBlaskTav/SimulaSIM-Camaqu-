@@ -13,6 +13,18 @@ import {
   LeiArtigo,
   buildConfrontoNormativo,
 } from '../data/lei2775Data';
+import {
+  DEFAULT_NORMATIVE_PARAMETERS,
+  NormativeParameters,
+} from '../data/normativeRepository';
+
+export interface NormativeRuntimeContext {
+  documentoPrincipalTitulo?: string;
+  infracoesCatalogo?: InfracaoDecreto[];
+  auditoriaCatalogo?: AuditoriaMinutaItem[];
+  parametros?: Partial<NormativeParameters>;
+  leiRotulo?: string;
+}
 
 export type VereditoNivel =
   | 'CONFORME'
@@ -76,6 +88,7 @@ export interface MedidaCorretivaSugerida {
 
 export interface ComplianceReport {
   timestampGeracao: string;
+  documentoNormativoBase: string;
   veredito: VereditoNivel;
   vereditoTitulo: string;
   vereditoResumo: string;
@@ -481,9 +494,9 @@ function buildPlanoAcaoCorretiva(
     pushMedida({
       id: 'pac-transicao-art149',
       origem: 'Art. 149 · Regra de Transição Normativa',
-      titulo: 'Cronograma interno de adaptação aos Arts. 13–18 e 70–93',
+      titulo: 'Cronograma interno de adaptação aos Arts. 13–17 e 68–92',
       medidaMitigacao:
-        'Realizar diagnóstico de lacunas estruturais e documentais dos Programas de Autocontrole (Arts. 70 a 93) e classificação cadastral (Arts. 13 a 18), executando adaptações antes do termo final da regra de transição.',
+        'Realizar diagnóstico de lacunas estruturais e documentais dos Programas de Autocontrole (Arts. 68 a 92) e classificação cadastral (Arts. 13 a 17), executando adaptações antes do termo final da regra de transição.',
       prazoSugerido: 'Até 1 (um) ano contado da publicação do Decreto (Art. 149)',
       prioridade: 'adequacao_estrutural',
       fundamentoLegal: 'Art. 149',
@@ -526,8 +539,9 @@ function buildPlanoAcaoCorretiva(
   return plano.sort((a, b) => ordemPrioridade[a.prioridade] - ordemPrioridade[b.prioridade]);
 }
 
-function findInfracao(inciso: string): InfracaoDecreto {
-  const found = INFRACOES_ART_129.find((i) => i.inciso === inciso);
+function findInfracao(inciso: string, catalogo?: InfracaoDecreto[]): InfracaoDecreto {
+  const custom = catalogo && catalogo.length > 0 ? catalogo.find((i) => i.inciso === inciso) : undefined;
+  const found = custom ?? INFRACOES_ART_129.find((i) => i.inciso === inciso);
   if (!found) {
     throw new Error(`Inciso não encontrado: ${inciso}`);
   }
@@ -536,14 +550,27 @@ function findInfracao(inciso: string): InfracaoDecreto {
 
 export function runSimulation(
   input: SimulationInput,
-  artigosLeiImportados: LeiArtigo[] = []
+  artigosLeiImportados: LeiArtigo[] = [],
+  context?: NormativeRuntimeContext
 ): ComplianceReport {
+  const params: NormativeParameters = {
+    ...DEFAULT_NORMATIVE_PARAMETERS,
+    ...(context?.parametros ?? {}),
+    faixasUrm: context?.parametros?.faixasUrm ?? DEFAULT_NORMATIVE_PARAMETERS.faixasUrm,
+  };
+  const documentoNormativoBase =
+    context?.documentoPrincipalTitulo || 'Minuta do Decreto SIM Camaquã (Revisão 01/12/2026)';
+  const auditoriaBase =
+    context?.auditoriaCatalogo && context.auditoriaCatalogo.length > 0
+      ? context.auditoriaCatalogo
+      : AUDITORIA_MINUTA;
+
   const catInfo =
     CATEGORIAS_ESTABELECIMENTO.find((c) => c.id === input.categoria) ?? CATEGORIAS_ESTABELECIMENTO[0];
 
   const infracoesMap = new Map<string, InfracaoDecreto>();
   const addInf = (inciso: string) => {
-    const inf = findInfracao(inciso);
+    const inf = findInfracao(inciso, context?.infracoesCatalogo);
     infracoesMap.set(inf.inciso, inf);
   };
 
@@ -555,7 +582,9 @@ export function runSimulation(
   const alertasIds = new Set<string>();
 
   // 1. Enquadramento Pequeno Porte (Art. 29) e Vínculo (Art. 18 § 4º)
-  const atendeArea = input.areaUtilM2 <= 250;
+  const tetoM2 = params.tetoPequenoPorteM2;
+  const tetoLeite = params.tetoMicroqueijariaLitros;
+  const atendeArea = input.areaUtilM2 <= tetoM2;
   const enquadramentoPequenoPorte =
     (input.naturezaJuridica === 'agroindustria_familiar_caf' && atendeArea) ||
     (input.naturezaJuridica === 'mei_epp' && atendeArea);
@@ -563,12 +592,12 @@ export function runSimulation(
   let motivoEnquadramento = '';
   if (input.naturezaJuridica === 'agroindustria_familiar_caf') {
     motivoEnquadramento = atendeArea
-      ? `Enquadra-se no Art. 29 (agricultor familiar com área útil de ${input.areaUtilM2} m² ≤ 250 m², excluídos vestiários, sanitários, escritórios, refeitórios, depósito de embalagens e circulação externa pelo § 1º).`
-      : `Não se enquadra no regime simplificado do Art. 29 porque a área útil informada (${input.areaUtilM2} m²) ultrapassa o teto legal de 250 m² (Art. 29 II).`;
+      ? `Enquadra-se no Art. 29 (agricultor familiar com área útil de ${input.areaUtilM2} m² ≤ ${tetoM2} m², excluídos vestiários, sanitários, escritórios, refeitórios, depósito de embalagens e circulação externa pelo § 1º).`
+      : `Não se enquadra no regime simplificado do Art. 29 porque a área útil informada (${input.areaUtilM2} m²) ultrapassa o teto legal de ${tetoM2} m² (Art. 29 II).`;
   } else if (input.naturezaJuridica === 'mei_epp') {
     motivoEnquadramento = atendeArea
-      ? `Pode pleitear enquadramento como estabelecimento equivalente caso a caso pelo SIM (Art. 29 § 2º), pois possui área útil de ${input.areaUtilM2} m² ≤ 250 m² e depende de escala artesanal/pequena escala.`
-      : `Excede o limite de área útil de 250 m² previsto no Art. 29 II, afastando a equivalência do § 2º.`;
+      ? `Pode pleitear enquadramento como estabelecimento equivalente caso a caso pelo SIM (Art. 29 § 2º), pois possui área útil de ${input.areaUtilM2} m² ≤ ${tetoM2} m² e depende de escala artesanal/pequena escala.`
+      : `Excede o limite de área útil de ${tetoM2} m² previsto no Art. 29 II, afastando a equivalência do § 2º.`;
   } else {
     motivoEnquadramento =
       'Empresa em regime geral — aplicam-se integralmente os requisitos estruturais e de Programas de Autocontrole proporcionais ao Risco Estimado (RE).';
@@ -646,10 +675,10 @@ export function runSimulation(
       alertasIds.add('aud-16');
     }
   }
-  if (input.categoria === 'microqueijaria' && input.volumeLeiteDia > 250) {
+  if (input.categoria === 'microqueijaria' && input.volumeLeiteDia > tetoLeite) {
     addInf('VII');
     exigenciasEspecificas.push(
-      `Volume diário de ${input.volumeLeiteDia} L/dia excede o limite máximo de 250 L/dia definido para Microqueijaria no Art. 16 § 5º — exige reenquadramento como Queijaria ou Unidade de Beneficiamento.`
+      `Volume diário de ${input.volumeLeiteDia} L/dia excede o limite máximo de ${tetoLeite} L/dia definido para Microqueijaria no Art. 16 § 5º — exige reenquadramento como Queijaria ou Unidade de Beneficiamento.`
     );
   }
 
@@ -801,7 +830,7 @@ export function runSimulation(
 
       case 'adequacao_pos_publicacao': {
         exigenciasEspecificas.push(
-          'Regra de transição do Art. 149: estabelecimentos já registrados na publicação do Decreto têm prazo de 1 (um) ano para adequação aos arts. 13 a 18 e 70 a 93, ressalvados prazos específicos.'
+          `Regra de transição do Art. 149: estabelecimentos já registrados na publicação do Decreto têm prazo de ${params.prazoTransicaoAnos} ano(s) para adequação aos ${params.transicaoDispositivos}, ressalvados prazos específicos (e revogado o ${params.decretoRevogado} pelo Art. 151).`
         );
         alertasIds.add('aud-67');
         break;
@@ -963,6 +992,7 @@ export function runSimulation(
   if (infracoesAcionadas.length > 0) {
     alertasIds.add('aud-130');
     alertasIds.add('aud-132');
+    alertasIds.add('aud-132-susaf');
   }
 
   // 4. Dosimetria da Penalidade (Art. 130, 131 e 132)
@@ -982,7 +1012,7 @@ export function runSimulation(
   const fatoresAplicados: string[] = [];
 
   if (gravidadeMaxima !== 'nenhuma') {
-    const faixa = GRAVIDADE_FAIXAS[gravidadeMaxima];
+    const faixa = params.faixasUrm[gravidadeMaxima] ?? GRAVIDADE_FAIXAS[gravidadeMaxima];
     faixaBaseUrmMin = faixa.min;
     faixaBaseUrmMax = faixa.max;
     faixaAjustadaUrmMin = faixa.min;
@@ -990,26 +1020,26 @@ export function runSimulation(
 
     // Dolo em infração gravíssima (Art. 132 § 1º)
     if (gravidadeMaxima === 'gravissima' && input.conduta === 'dolosa_ma_fe') {
-      faixaAjustadaUrmMin = 500;
-      faixaAjustadaUrmMax = 500;
-      fatoresAplicados.push('Aplicação no grau máximo (500 URMs) por infração gravíssima com dolo (Art. 132 § 1º).');
+      faixaAjustadaUrmMin = params.valorMaxUrm;
+      faixaAjustadaUrmMax = params.valorMaxUrm;
+      fatoresAplicados.push(`Aplicação no grau máximo (${params.valorMaxUrm} URMs) por infração gravíssima com dolo (Art. 132 § 1º).`);
     }
 
     // Artifício, ardil, simulação, desacato, embaraço ou resistência (Art. 132 § 2º)
     if (input.tentativaEmbaracoOuArtilugio) {
-      faixaAjustadaUrmMax = 500;
+      faixaAjustadaUrmMax = params.valorMaxUrm;
       faixaAjustadaUrmMin = Math.max(faixaAjustadaUrmMin, faixa.max);
       fatoresAplicados.push(
-        'Agravamento possível até o teto de 500 URMs por artifício, simulação, desacato ou embaraço à ação fiscal (Art. 132 § 2º).'
+        `Agravamento possível até o teto de ${params.valorMaxUrm} URMs por artifício, simulação, desacato ou embaraço à ação fiscal (Art. 132 § 2º).`
       );
     }
 
     // Reincidência (Art. 132 § 1º + teto Lei 2.775/2025 de 500 URMs)
     if (input.reincidencia !== 'primario') {
-      faixaAjustadaUrmMin = Math.min(500, faixaAjustadaUrmMin * 2);
-      faixaAjustadaUrmMax = Math.min(500, faixaAjustadaUrmMax * 2);
+      faixaAjustadaUrmMin = Math.min(params.valorMaxUrm, faixaAjustadaUrmMin * 2);
+      faixaAjustadaUrmMax = Math.min(params.valorMaxUrm, faixaAjustadaUrmMax * 2);
       fatoresAplicados.push(
-        'Dobra de multa por reincidência dentro de 2 anos do trânsito em julgado administrativo, respeitado o teto legal de 500 URMs da Lei nº 2.775/2025 (Art. 132 caput e § 1º).'
+        `Dobra de multa por reincidência dentro de 2 anos do trânsito em julgado administrativo, respeitado o teto legal de ${params.valorMaxUrm} URMs da Lei nº 2.775/2025 (Art. 132 caput e § 1º).`
       );
     }
 
@@ -1211,13 +1241,16 @@ export function runSimulation(
     articulacaoOrgaos.push('Atuação ordinária exclusiva do Serviço de Inspeção Municipal (SIM) de Camaquã.');
   }
 
-  const alertasMinutaRelacionados = AUDITORIA_MINUTA.filter((a) => alertasIds.has(a.id));
+  const alertasMinutaRelacionados = auditoriaBase.filter((a) => alertasIds.has(a.id));
   const confrontoNormativo = buildConfrontoNormativo(
     infracoesAcionadas,
     faixaAjustadaUrmMin,
     faixaAjustadaUrmMax,
     riscoCassacao,
-    artigosLeiImportados
+    artigosLeiImportados,
+    context?.leiRotulo,
+    params.valorMinUrm,
+    params.valorMaxUrm
   );
   const planoAcaoCorretiva = buildPlanoAcaoCorretiva(
     input,
@@ -1233,6 +1266,7 @@ export function runSimulation(
 
   return {
     timestampGeracao: new Date().toLocaleString('pt-BR'),
+    documentoNormativoBase,
     veredito,
     vereditoTitulo,
     vereditoResumo,

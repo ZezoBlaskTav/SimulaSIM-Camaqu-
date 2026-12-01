@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
+import { AcervoNormativoView } from './components/AcervoNormativoView';
 import { DraftAuditView } from './components/DraftAuditView';
 import { InfractionMatrixView } from './components/InfractionMatrixView';
 import { RegistrationFlowView } from './components/RegistrationFlowView';
@@ -10,6 +11,18 @@ import {
   SimulationInput,
   SituacaoEventoId,
 } from './data/decretoData';
+import { parseLei2775Text } from './data/lei2775Data';
+import {
+  BUILTIN_NORMA_DOCS,
+  NormaDocumento,
+  loadActiveDecretoId,
+  loadActiveLeiIds,
+  loadCustomNormaDocs,
+  parseNormativeDocument,
+  saveActiveDecretoId,
+  saveActiveLeiIds,
+  saveCustomNormaDocs,
+} from './data/normativeRepository';
 
 function mapInfractionToSimulation(
   inf: InfracaoDecreto,
@@ -118,6 +131,163 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('simulador');
   const [simInput, setSimInput] = useState<SimulationInput>(CENARIOS_PREDEFINIDOS[0].input);
 
+  // Acervo Normativo (Minutas, Decretos, Leis e Normas Complementares)
+  const [customDocs, setCustomDocs] = useState<NormaDocumento[]>(() => loadCustomNormaDocs());
+  const [builtinOverrides, setBuiltinOverrides] = useState<
+    Record<string, { texto: string; artigos: ReturnType<typeof parseLei2775Text>; numPaginas?: number }>
+  >({});
+  const [activeDecretoId, setActiveDecretoId] = useState<string>(() => loadActiveDecretoId());
+  const [activeLeiIds, setActiveLeiIds] = useState<string[]>(() => loadActiveLeiIds());
+
+  const allDocs = useMemo<NormaDocumento[]>(() => {
+    const hydratedBuiltins = BUILTIN_NORMA_DOCS.map((doc) => {
+      const ov = builtinOverrides[doc.id];
+      if (!ov) return doc;
+      return {
+        ...doc,
+        textoIntegral: ov.texto,
+        artigos: ov.artigos,
+        numPaginas: ov.numPaginas ?? doc.numPaginas,
+        parametros: {
+          ...doc.parametros,
+          totalArtigos: ov.artigos.filter((a) => a.numero > 0).length || doc.parametros.totalArtigos,
+        },
+      };
+    });
+    return [...hydratedBuiltins, ...customDocs];
+  }, [builtinOverrides, customDocs]);
+
+  const activeDecretoDoc = useMemo(() => {
+    return (
+      allDocs.find(
+        (d) =>
+          d.id === activeDecretoId &&
+          (d.tipo === 'minuta_decreto' || d.tipo === 'decreto_vigente')
+      ) ?? allDocs[0]
+    );
+  }, [allDocs, activeDecretoId]);
+
+  const activeLeiDocs = useMemo(
+    () => allDocs.filter((d) => activeLeiIds.includes(d.id)),
+    [allDocs, activeLeiIds]
+  );
+
+  const activeLeiArtigos = useMemo(
+    () =>
+      activeLeiDocs.flatMap((doc) =>
+        doc.artigos.map((art) => ({
+          ...art,
+          fonteDocumento: art.fonteDocumento || doc.titulo,
+        }))
+      ),
+    [activeLeiDocs]
+  );
+
+  const handleSelectActiveDecreto = (id: string) => {
+    setActiveDecretoId(id);
+    saveActiveDecretoId(id);
+  };
+
+  const handleToggleActiveLei = (id: string) => {
+    setActiveLeiIds((prev) => {
+      const next = prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id];
+      saveActiveLeiIds(next);
+      return next;
+    });
+  };
+
+  const handleAddDoc = (doc: NormaDocumento, activateOnAdd: boolean) => {
+    setCustomDocs((prev) => {
+      const next = [doc, ...prev];
+      saveCustomNormaDocs(next);
+      return next;
+    });
+    if (activateOnAdd) {
+      if (doc.tipo === 'minuta_decreto' || doc.tipo === 'decreto_vigente') {
+        handleSelectActiveDecreto(doc.id);
+      } else {
+        setActiveLeiIds((prev) => {
+          const next = prev.includes(doc.id) ? prev : [...prev, doc.id];
+          saveActiveLeiIds(next);
+          return next;
+        });
+      }
+    }
+  };
+
+  const handleUpdateDocText = (id: string, texto: string, numPaginas?: number) => {
+    const targetBuiltin = BUILTIN_NORMA_DOCS.find((d) => d.id === id);
+    if (targetBuiltin) {
+      const artigos = parseLei2775Text(texto, targetBuiltin.titulo);
+      setBuiltinOverrides((prev) => ({
+        ...prev,
+        [id]: { texto, artigos, numPaginas },
+      }));
+      return;
+    }
+
+    setCustomDocs((prev) => {
+      const next = prev.map((d) => {
+        if (d.id !== id) return d;
+        return parseNormativeDocument(texto, {
+          id: d.id,
+          titulo: d.titulo,
+          tipo: d.tipo,
+          numeroAno: d.numeroAno,
+          dataVersao: d.dataVersao,
+          esfera: d.esfera,
+          origemArquivo: d.origemArquivo,
+          numPaginas: numPaginas ?? d.numPaginas,
+        });
+      });
+      saveCustomNormaDocs(next);
+      return next;
+    });
+  };
+
+  const handleDeleteDoc = (id: string) => {
+    setCustomDocs((prev) => {
+      const next = prev.filter((d) => d.id !== id);
+      saveCustomNormaDocs(next);
+      return next;
+    });
+    if (activeDecretoId === id) {
+      handleSelectActiveDecreto(BUILTIN_NORMA_DOCS[0].id);
+    }
+    setActiveLeiIds((prev) => {
+      if (!prev.includes(id)) return prev;
+      const next = prev.filter((item) => item !== id);
+      saveActiveLeiIds(next);
+      return next;
+    });
+  };
+
+  const handleAddLeiToAcervo = (rawText: string) => {
+    const id = 'lei-2775-2025-manual';
+    const parsed = parseNormativeDocument(rawText, {
+      id,
+      titulo: 'Lei Municipal nº 2.775/2025 (SIM Camaquã)',
+      tipo: 'lei',
+      numeroAno: 'Lei Municipal nº 2.775/2025',
+      dataVersao: '11/07/2025',
+      esfera: 'Municipal',
+      origemArquivo: 'Importador Confronto Normativo',
+    });
+
+    setCustomDocs((prev) => {
+      const exists = prev.some((d) => d.id === id);
+      const next = exists ? prev.map((d) => (d.id === id ? parsed : d)) : [parsed, ...prev];
+      saveCustomNormaDocs(next);
+      return next;
+    });
+
+    setActiveLeiIds((prev) => {
+      const next = prev.includes(id) ? prev : [...prev, id];
+      saveActiveLeiIds(next);
+      return next;
+    });
+  };
+
   const handleExportReport = () => {
     if (activeTab !== 'simulador') {
       setActiveTab('simulador');
@@ -150,6 +320,14 @@ export default function App() {
               setActiveTab('auditoria');
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
+            activeDecretoDoc={activeDecretoDoc}
+            activeLeiDocs={activeLeiDocs}
+            activeLeiArtigos={activeLeiArtigos}
+            onOpenAcervoTab={() => {
+              setActiveTab('acervo');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onAddLeiToAcervo={handleAddLeiToAcervo}
           />
         )}
 
@@ -158,21 +336,52 @@ export default function App() {
             valorUrmReais={simInput.valorUrmReais}
             onChangeValorUrm={(urm) => setSimInput((prev) => ({ ...prev, valorUrmReais: urm }))}
             onSimulateInfraction={handleSimulateInfraction}
+            infracoesCatalogo={activeDecretoDoc?.infracoesExtraidas}
+            faixasUrm={activeDecretoDoc?.parametros.faixasUrm}
+            documentoTitulo={activeDecretoDoc?.titulo}
           />
         )}
 
-        {activeTab === 'registro' && <RegistrationFlowView />}
+        {activeTab === 'registro' && (
+          <RegistrationFlowView
+            tetoPequenoPorteM2={activeDecretoDoc?.parametros.tetoPequenoPorteM2}
+            documentoTitulo={activeDecretoDoc?.titulo}
+          />
+        )}
 
-        {activeTab === 'auditoria' && <DraftAuditView />}
+        {activeTab === 'auditoria' && (
+          <DraftAuditView
+            auditoriaItems={activeDecretoDoc?.auditoriaExtraida}
+            documentoTitulo={activeDecretoDoc?.titulo}
+            totalArtigos={activeDecretoDoc?.parametros.totalArtigos}
+          />
+        )}
+
+        {activeTab === 'acervo' && (
+          <AcervoNormativoView
+            allDocs={allDocs}
+            activeDecretoId={activeDecretoDoc?.id ?? BUILTIN_NORMA_DOCS[0].id}
+            activeLeiIds={activeLeiIds}
+            onSelectActiveDecreto={handleSelectActiveDecreto}
+            onToggleActiveLei={handleToggleActiveLei}
+            onAddDoc={handleAddDoc}
+            onUpdateDocText={handleUpdateDocText}
+            onDeleteDoc={handleDeleteDoc}
+            onNavigateTab={(tab) => {
+              setActiveTab(tab);
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          />
+        )}
       </main>
 
       <footer className="no-print border-t border-stone-200 bg-white mt-12">
         <div className="max-w-[1440px] mx-auto px-6 py-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 text-xs text-stone-500">
           <span>
-            SimulaSIM Camaquã · Base normativa: Minuta do Decreto (Memorando nº 3.254/2026 · Lei Municipal nº 2.775/2025)
+            SimulaSIM Camaquã · Base ativa: {activeDecretoDoc?.titulo} ({activeDecretoDoc?.numeroAno})
           </span>
-          <span>
-            152 artigos mapeados · Uso consultivo para análise de impacto regulatório
+          <span className="font-mono tabular-nums">
+            {activeDecretoDoc?.parametros.totalArtigos ?? 152} artigos · {allDocs.length} norma(s) no acervo · Uso consultivo
           </span>
         </div>
       </footer>

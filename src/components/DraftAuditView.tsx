@@ -1,6 +1,12 @@
 import { useState } from 'react';
-import { AlertTriangle, Check, Copy, Download } from 'lucide-react';
-import { AUDITORIA_MINUTA } from '../data/decretoData';
+import { AlertTriangle, Check, CheckCircle2, Copy, Download } from 'lucide-react';
+import { AUDITORIA_MINUTA, AuditoriaMinutaItem } from '../data/decretoData';
+
+interface DraftAuditViewProps {
+  auditoriaItems?: AuditoriaMinutaItem[];
+  documentoTitulo?: string;
+  totalArtigos?: number;
+}
 
 const SEVERITY_LABEL: Record<'alta' | 'media' | 'baixa', string> = {
   alta: 'Risco Jurídico Alto (Nulidade / Remissão Penal)',
@@ -8,13 +14,22 @@ const SEVERITY_LABEL: Record<'alta' | 'media' | 'baixa', string> = {
   baixa: 'Ajuste Gráfico / Diagramação',
 };
 
-export function DraftAuditView() {
+export function DraftAuditView({
+  auditoriaItems,
+  documentoTitulo = 'Minuta do Decreto SIM Camaquã (Revisão 01/12/2026)',
+  totalArtigos = 152,
+}: DraftAuditViewProps) {
   const [filter, setFilter] = useState<'todas' | 'alta' | 'media' | 'baixa'>('todas');
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
-  const items = AUDITORIA_MINUTA.filter((item) =>
+  const sourceItems = auditoriaItems ?? AUDITORIA_MINUTA;
+  const items = sourceItems.filter((item) =>
     filter === 'todas' ? true : item.severidade === filter
   );
+
+  const countAlta = sourceItems.filter((i) => i.severidade === 'alta').length;
+  const countMedia = sourceItems.filter((i) => i.severidade === 'media').length;
+  const countBaixa = sourceItems.filter((i) => i.severidade === 'baixa').length;
 
   const copyFix = async (id: string, text: string) => {
     await navigator.clipboard.writeText(text);
@@ -24,13 +39,13 @@ export function DraftAuditView() {
 
   const downloadAuditMemo = () => {
     const lines = [
-      '# Nota Técnica de Auditoria Legislativa — Minuta do Decreto SIM Camaquã/RS',
+      `# Nota Técnica de Auditoria Legislativa — ${documentoTitulo}`,
       'Regulamentação da Lei Municipal nº 2.775/2025 · Revisão de remissões e numeração',
       '',
-      ...AUDITORIA_MINUTA.flatMap((a, i) => [
+      ...sourceItems.flatMap((a, i) => [
         `## ${i + 1}. ${a.dispositivo} (${a.pagina}) — ${SEVERITY_LABEL[a.severidade]}`,
         `**Título:** ${a.titulo}`,
-        `**Texto Atual na Minuta:** ${a.textoAtual}`,
+        `**Texto Atual:** ${a.textoAtual}`,
         `**Problema Identificado:** ${a.problemaIdentificado}`,
         `**Sugestão de Redação:** ${a.sugestaoRedacao}`,
         '',
@@ -50,10 +65,10 @@ export function DraftAuditView() {
       <div className="border-b border-stone-200 pb-5 flex flex-col lg:flex-row lg:items-end justify-between gap-4">
         <div>
           <p className="text-xs font-medium text-stone-500">
-            Revisão Integral das 69 Páginas da Minuta · Apoio à Técnica Legislativa (Art. 9º § 2º II)
+            Documento ativo: {documentoTitulo} · Apoio à Técnica Legislativa (Art. 9º § 2º II)
           </p>
           <h1 className="font-serif text-2xl sm:text-3xl font-bold text-[#14171A] mt-1 text-balance">
-            Auditoria de Consistência e Técnica Legislativa da Minuta
+            Auditoria de Consistência e Técnica Legislativa
           </h1>
         </div>
 
@@ -70,20 +85,22 @@ export function DraftAuditView() {
       {/* Resumo e Filtro */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white border border-stone-200 rounded-lg p-4">
         <div className="text-xs text-stone-700 leading-relaxed max-w-2xl">
-          Durante o mapeamento normativo dos 152 artigos da minuta anexada, foram detectadas{' '}
+          Durante o mapeamento normativo dos{' '}
+          <strong className="font-mono tabular-nums text-[#14171A]">{totalArtigos} artigos</strong>{' '}
+          do texto selecionado, foram identificadas{' '}
           <strong className="font-mono tabular-nums text-[#14171A]">
-            {AUDITORIA_MINUTA.length} inconsistências formais
+            {sourceItems.length} inconsistência(s) formal(is)
           </strong>{' '}
-          (remissões cruzadas deslocadas, artigo duplicado e divergência gráfica). Corrigi-las antes da publicação evita arguições de nulidade em processos administrativos sancionadores.
+          (remissões cruzadas, duplicidades ou ajustes de diagramação). Corrigi-las antes da publicação evita arguições de nulidade em processos administrativos sancionadores.
         </div>
 
         <div className="flex items-center gap-1 p-1 bg-stone-100 rounded-md shrink-0">
           {(
             [
-              { id: 'todas', label: 'Todas (7)' },
-              { id: 'alta', label: 'Risco Alto (3)' },
-              { id: 'media', label: 'Média (3)' },
-              { id: 'baixa', label: 'Gráfica (1)' },
+              { id: 'todas', label: `Todas (${sourceItems.length})` },
+              { id: 'alta', label: `Risco Alto (${countAlta})` },
+              { id: 'media', label: `Média (${countMedia})` },
+              { id: 'baixa', label: `Gráfica (${countBaixa})` },
             ] as const
           ).map((tab) => (
             <button
@@ -101,6 +118,13 @@ export function DraftAuditView() {
           ))}
         </div>
       </div>
+
+      {items.length === 0 && (
+        <div className="bg-white border border-emerald-200 rounded-lg p-6 text-xs text-emerald-900 flex items-center gap-2.5">
+          <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+          <span>Nenhum achado nesta categoria de severidade para o documento selecionado.</span>
+        </div>
+      )}
 
       {/* Lista de Achados */}
       <div className="space-y-4">

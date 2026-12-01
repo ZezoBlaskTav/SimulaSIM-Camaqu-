@@ -13,6 +13,9 @@ interface InfractionMatrixViewProps {
   valorUrmReais: number;
   onChangeValorUrm: (urm: number) => void;
   onSimulateInfraction: (inf: InfracaoDecreto) => void;
+  infracoesCatalogo?: InfracaoDecreto[];
+  faixasUrm?: Record<Gravidade, { min: number; max: number; incisos: string }>;
+  documentoTitulo?: string;
 }
 
 const TEMAS: Array<'Todos' | TemaInfracao> = [
@@ -32,14 +35,23 @@ export function InfractionMatrixView({
   valorUrmReais,
   onChangeValorUrm,
   onSimulateInfraction,
+  infracoesCatalogo,
+  faixasUrm,
+  documentoTitulo = 'Minuta do Decreto SIM Camaquã (Revisão 01/12/2026)',
 }: InfractionMatrixViewProps) {
   const [search, setSearch] = useState('');
   const [gravidadeFilter, setGravidadeFilter] = useState<'todas' | Gravidade>('todas');
   const [temaFilter, setTemaFilter] = useState<'Todos' | TemaInfracao>('Todos');
 
+  const catalogo =
+    infracoesCatalogo && infracoesCatalogo.length > 0
+      ? infracoesCatalogo
+      : INFRACOES_ART_129;
+  const faixas = faixasUrm ?? GRAVIDADE_FAIXAS;
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return INFRACOES_ART_129.filter((inf) => {
+    return catalogo.filter((inf) => {
       if (gravidadeFilter !== 'todas' && inf.gravidade !== gravidadeFilter) return false;
       if (temaFilter !== 'Todos' && inf.tema !== temaFilter) return false;
       if (!q) return true;
@@ -50,7 +62,7 @@ export function InfractionMatrixView({
         inf.artigosRelacionados.some((a) => a.toLowerCase().includes(q))
       );
     });
-  }, [search, gravidadeFilter, temaFilter]);
+  }, [catalogo, search, gravidadeFilter, temaFilter]);
 
   const formatBRL = (urm: number) =>
     (urm * valorUrmReais).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -60,10 +72,10 @@ export function InfractionMatrixView({
       <div className="border-b border-stone-200 pb-5 flex flex-col lg:flex-row lg:items-end justify-between gap-4">
         <div>
           <p className="text-xs font-medium text-stone-500">
-            Título X, Capítulos III e IV · Arts. 129 a 132 · Teto da Lei nº 2.775/2025 (10 a 500 URMs)
+            Norma ativa: {documentoTitulo} · Teto da Lei nº 2.775/2025 ({faixas.leve.min} a {faixas.gravissima.max} URMs)
           </p>
           <h1 className="font-serif text-2xl sm:text-3xl font-bold text-[#14171A] mt-1 text-balance">
-            Matriz Completa de Infrações e Dosimetria (50 Incisos)
+            Matriz Completa de Infrações e Dosimetria ({catalogo.length} Incisos)
           </h1>
         </div>
 
@@ -86,8 +98,8 @@ export function InfractionMatrixView({
       {/* Resumo das 4 Faixas Legais */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
         {(['leve', 'moderada', 'grave', 'gravissima'] as Gravidade[]).map((g) => {
-          const faixa = GRAVIDADE_FAIXAS[g];
-          const count = INFRACOES_ART_129.filter((i) => i.gravidade === g).length;
+          const faixa = faixas[g];
+          const count = catalogo.filter((i) => i.gravidade === g).length;
           return (
             <div key={g} className="bg-white border border-stone-200 rounded-lg p-4">
               <div className="flex items-center justify-between text-xs text-stone-500">
@@ -160,8 +172,8 @@ export function InfractionMatrixView({
       {/* Tabela de Infrações */}
       <div className="bg-white border border-stone-200 rounded-lg overflow-hidden">
         <div className="px-4 py-3 border-b border-stone-200 flex items-center justify-between text-xs text-stone-500">
-          <span>Exibindo {filtered.length} de 50 infrações do Art. 129</span>
-          <span>Redução SUSAF-RS até 50% (Art. 132 § 3º) · Dobra na reincidência até 500 URMs</span>
+          <span>Exibindo {filtered.length} de {catalogo.length} infrações</span>
+          <span>Redução SUSAF-RS até 50% (Art. 132 § 3º) · Dobra na reincidência até {faixas.gravissima.max} URMs</span>
         </div>
 
         {filtered.length === 0 ? (

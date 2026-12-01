@@ -267,7 +267,7 @@ export function exportCompliancePdf(
   doc.setFontSize(9);
   doc.setTextColor(87, 83, 78);
   const subtitle = sanitizePdfText(
-    `Minuta do Decreto que regulamenta a Lei Municipal nº 2.775/2025 · Emitido em ${report.timestampGeracao}`
+    `${report.documentoNormativoBase} · Lei Municipal nº 2.775/2025 · Emitido em ${report.timestampGeracao}`
   );
   doc.text(subtitle, marginX, cursorY);
   cursorY += 6;
@@ -365,6 +365,7 @@ export function exportCompliancePdf(
 
   const inputRows: Array<[string, string]> = [
     ['Estabelecimento / Caso', input.nomeEstabelecimento || 'Não informado'],
+    ['Norma Regulamentar Ativa', report.documentoNormativoBase],
     ['Cenário-Base Utilizado', presetTitulo ? presetTitulo : 'Configuração Manual / Personalizada'],
     ['Natureza Jurídica', NATUREZA_LABEL[input.naturezaJuridica]],
     ['Classificação (Arts. 12–17 e 4º)', catObj ? `${catObj.nome} (${catObj.artigo})` : input.categoria],

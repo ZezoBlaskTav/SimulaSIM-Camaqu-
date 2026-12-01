@@ -1,6 +1,6 @@
 import { Printer } from 'lucide-react';
 
-export type ActiveTab = 'simulador' | 'infracoes' | 'registro' | 'auditoria';
+export type ActiveTab = 'simulador' | 'infracoes' | 'registro' | 'auditoria' | 'acervo';
 
 interface TopBarProps {
   activeTab: ActiveTab;
@@ -13,6 +13,7 @@ const NAV_ITEMS: Array<{ id: ActiveTab; label: string }> = [
   { id: 'infracoes', label: 'Matriz Penal' },
   { id: 'registro', label: 'Registro e Carimbos' },
   { id: 'auditoria', label: 'Auditoria da Minuta' },
+  { id: 'acervo', label: 'Acervo Normativo' },
 ];
 
 export function TopBar({ activeTab, onSelectTab, onExportReport }: TopBarProps) {

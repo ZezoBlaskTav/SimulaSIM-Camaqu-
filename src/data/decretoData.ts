@@ -797,32 +797,6 @@ export interface AuditoriaMinutaItem {
 
 export const AUDITORIA_MINUTA: AuditoriaMinutaItem[] = [
   {
-    id: 'aud-130',
-    dispositivo: 'Art. 130, §§ 1º a 4º e § 6º, I',
-    pagina: 'Págs. 62–63',
-    severidade: 'alta',
-    titulo: 'Remissão errada nos parágrafos classificatórios das infrações',
-    textoAtual:
-      '§ 1º São consideradas infrações leves aquelas compreendidas nos incisos I a IV do art. 130... (§§ 2º, 3º, 4º e § 6º I também citam art. 130).',
-    problemaIdentificado:
-      'O rol dos incisos I a L das infrações sanitárias está no Art. 129, e não no Art. 130 (cujo caput possui apenas os incisos I a V de critérios de gradação). Em processo administrativo sancionador, esse erro de remissão pode gerar nulidade ou arguição de atipicidade pela defesa.',
-    sugestaoRedacao:
-      'Substituir "do art. 130" por "do art. 129" nos §§ 1º, 2º, 3º e 4º do art. 130, e "caput do art. 130" por "caput do art. 129" no inciso I do § 6º do art. 130.',
-  },
-  {
-    id: 'aud-132',
-    dispositivo: 'Art. 132, caput e § 1º',
-    pagina: 'Pág. 64',
-    severidade: 'alta',
-    titulo: 'Remissão circular no caput do Art. 132 e remissão deslocada no § 1º',
-    textoAtual:
-      'Art. 132 Os valores das multas de que trata o inciso II do caput do art. 132... / § 1º ...observará a classe de infração correspondente na forma do art. 131.',
-    problemaIdentificado:
-      'A penalidade de multa está prevista no inciso II do caput do Art. 131 (não do próprio Art. 132). Da mesma forma, a classificação da infração (leve, moderada, grave, gravíssima) está no Art. 130 (não no Art. 131).',
-    sugestaoRedacao:
-      'Alterar o caput para "inciso II do caput do art. 131 deste Decreto" e a parte final do § 1º para "na forma do art. 130".',
-  },
-  {
     id: 'aud-67',
     dispositivo: 'Art. 67 / Art. 68 (Numeração duplicada)',
     pagina: 'Págs. 37–38',
@@ -831,9 +805,22 @@ export const AUDITORIA_MINUTA: AuditoriaMinutaItem[] = [
     textoAtual:
       'Pág. 37: "Art. 67 Art. 68. Os responsáveis pelos estabelecimentos registrados..." | Pág. 38: "Art. 68 Não será autorizado o funcionamento..."',
     problemaIdentificado:
-      'Há dois artigos identificados como Art. 68 e um prefixo "Art. 67" colado ao primeiro. Além de quebrar a sequência numérica do decreto, compromete a remissão do Art. 149 (que cita arts. 70 a 93).',
+      'Na revisão de 01/12/2026 permanecem dois artigos identificados como Art. 68 e um prefixo "Art. 67" colado ao primeiro. Embora o Art. 149 tenha sido ajustado para citar os "arts. 13 a 17 e arts. 68 a 92", a numeração dupla no Título VI ainda gera ambiguidade sobre qual Art. 68 abre a regra de transição.',
     sugestaoRedacao:
-      'Fixar o artigo das obrigações dos responsáveis (pág. 37) exclusivamente como "Art. 67" e manter o artigo subsequente (pág. 38) como "Art. 68", revisando as remissões do Art. 149.',
+      'Fixar o artigo das obrigações dos responsáveis (pág. 37) exclusivamente como "Art. 67", manter o artigo subsequente (pág. 38) como "Art. 68" e revisar no Art. 149 se a remissão inicial deve ser "arts. 67 a 92".',
+  },
+  {
+    id: 'aud-132-susaf',
+    dispositivo: 'Art. 132, caput e § 3º vs. Art. 11 da Lei nº 2.775/2025',
+    pagina: 'Pág. 64',
+    severidade: 'alta',
+    titulo: 'Redução de 50% do SUSAF-RS pode reduzir multa leve abaixo do piso legal de 10 URMs',
+    textoAtual:
+      'Art. 132 ... observados os limites previstos no art. 11 da Lei Municipal nº 2.775, de 2025 (de 10 a 500 URMs) ... § 3º ... poderá ter o valor da multa reduzido em até 50% (cinquenta por cento).',
+    problemaIdentificado:
+      'Para infrações leves com piso de 10 URMs, a redução de até 50% prevista no § 3º resulta em 5 URMs — valor inferior ao mínimo de 10 URMs atribuído ao Art. 11 da Lei nº 2.775/2025. Os erros de remissão dos §§ 1º–4º do Art. 130 e do caput/§ 1º do Art. 132 já foram corrigidos na versão de 01/12/2026.',
+    sugestaoRedacao:
+      'Acrescentar ao final do § 3º do art. 132 a ressalva: "respeitado o limite mínimo de 10 (dez) URMs previsto no art. 11 da Lei Municipal nº 2.775, de 2025".',
   },
   {
     id: 'aud-41',
@@ -862,6 +849,19 @@ export const AUDITORIA_MINUTA: AuditoriaMinutaItem[] = [
       'Suprimir o § 3º (ou unificar com o § 4º) e renumerar os §§ 5º, 6º e 7º do Art. 16.',
   },
   {
+    id: 'aud-19-ref',
+    dispositivo: 'Art. 30 § 10, Art. 33 § 2º e Art. 53 § 3º II (remissão ao § 4º do art. 19)',
+    pagina: 'Págs. 21, 22 e 30',
+    severidade: 'media',
+    titulo: 'Remissão ao § 4º do Art. 19 em vez do § 4º do Art. 18',
+    textoAtual:
+      'observado, neste último caso, o disposto no § 4º do art. 19 deste Decreto... (também repetido no Art. 33 § 2º e Art. 53 § 3º II).',
+    problemaIdentificado:
+      'O Art. 19 possui apenas um Parágrafo único (Requerimento Eletrônico). A regra que vincula o registro de agroindústria familiar ao CPF + CAF vigente está no § 4º do Art. 18.',
+    sugestaoRedacao:
+      'Substituir "§ 4º do art. 19" por "§ 4º do art. 18" nos arts. 30 § 10, 33 § 2º e 53 § 3º II.',
+  },
+  {
     id: 'aud-64',
     dispositivo: 'Art. 63 § 1º vs. Ilustração do Modelo 3 e legenda do Modelo 4',
     pagina: 'Págs. 33, 35 e 36',
@@ -873,19 +873,6 @@ export const AUDITORIA_MINUTA: AuditoriaMinutaItem[] = [
       'Pode gerar dúvida nas gráficas e estabelecimentos sobre se a frase "Secretaria Municipal de Desenvolvimento Rural" é obrigatória nos rótulos pequenos (1 cm a 5 cm) do Modelo 3.',
     sugestaoRedacao:
       'Manter a legenda "MODELO 4" junto à respectiva figura na pág. 36 e esclarecer no Art. 64 III se o arco externo institucional integra ou é facultativo no Modelo 3 (especialmente na variação de 1 cm).',
-  },
-  {
-    id: 'aud-19-ref',
-    dispositivo: 'Art. 21 § 10 e Art. 33 § 2º (remissão ao § 4º do art. 19)',
-    pagina: 'Págs. 21 e 22',
-    severidade: 'media',
-    titulo: 'Remissão ao § 4º do Art. 19 em vez do § 4º do Art. 18',
-    textoAtual:
-      'observado, neste último caso, o disposto no § 4º do art. 19 deste Decreto... (também repetido no Art. 33 § 2º e Art. 53 § 3º II).',
-    problemaIdentificado:
-      'O Art. 19 possui apenas um Parágrafo único (Requerimento Eletrônico). A regra que vincula o registro de agroindústria familiar ao CPF + CAF vigente está no § 4º do Art. 18.',
-    sugestaoRedacao:
-      'Substituir "§ 4º do art. 19" por "§ 4º do art. 18" nos arts. 30 § 10, 33 § 2º e 53 § 3º II.',
   },
 ];
 

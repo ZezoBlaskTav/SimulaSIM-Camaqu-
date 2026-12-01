@@ -4,7 +4,15 @@ import { CATEGORIAS_ESTABELECIMENTO, CategoriaEstabelecimento } from '../data/de
 
 type ModeloCarimbo = 'modelo1' | 'modelo2' | 'modelo3' | 'modelo4' | 'modelo5';
 
-export function RegistrationFlowView() {
+interface RegistrationFlowViewProps {
+  tetoPequenoPorteM2?: number;
+  documentoTitulo?: string;
+}
+
+export function RegistrationFlowView({
+  tetoPequenoPorteM2 = 250,
+  documentoTitulo = 'Minuta do Decreto SIM Camaquã (Revisão 01/12/2026)',
+}: RegistrationFlowViewProps) {
   // Calculadora de Área Útil (Art. 29 § 1º)
   const [areaTotalEdificada, setAreaTotalEdificada] = useState(295);
   const [areaAnexosExcluidos, setAreaAnexosExcluidos] = useState(65);
@@ -13,9 +21,9 @@ export function RegistrationFlowView() {
 
   const areaUtilComputavel = Math.max(0, areaTotalEdificada - areaAnexosExcluidos);
   const enquadraPequenoPorte =
-    areaUtilComputavel <= 250 && escalaArtesanal && agricultorFamiliar;
+    areaUtilComputavel <= tetoPequenoPorteM2 && escalaArtesanal && agricultorFamiliar;
   const enquadraEquivalenteUrbano =
-    areaUtilComputavel <= 250 && escalaArtesanal && !agricultorFamiliar;
+    areaUtilComputavel <= tetoPequenoPorteM2 && escalaArtesanal && !agricultorFamiliar;
 
   // Checklist interativo das etapas do registro (Arts. 19–28)
   const [categoriaChecklist, setCategoriaChecklist] =
@@ -137,7 +145,7 @@ export function RegistrationFlowView() {
     <div className="space-y-8">
       <div className="border-b border-stone-200 pb-5">
         <p className="text-xs font-medium text-stone-500">
-          Título IV (Arts. 18–29) e Título V (Arts. 44–66) · Planejamento Registral e Rotulagem
+          {documentoTitulo} · Título IV (Arts. 18–29) e Título V (Arts. 44–66) · Planejamento Registral e Rotulagem
         </p>
         <h1 className="font-serif text-2xl sm:text-3xl font-bold text-[#14171A] mt-1 text-balance">
           Simulador de Enquadramento, Registro, Rótulos e Carimbos
@@ -185,7 +193,7 @@ export function RegistrationFlowView() {
             </div>
           </div>
           <p className="text-[11px] text-stone-500 leading-snug">
-            Não computam no limite de 250 m²: vestiários, sanitários, escritórios, refeitórios, depósitos de embalagens e áreas de circulação externa (Art. 29 § 1º).
+            Não computam no limite de {tetoPequenoPorteM2} m²: vestiários, sanitários, escritórios, refeitórios, depósitos de embalagens e áreas de circulação externa (Art. 29 § 1º).
           </p>
 
           <div className="space-y-2 pt-1">
@@ -213,7 +221,7 @@ export function RegistrationFlowView() {
             <div className="flex items-center justify-between text-xs">
               <span className="text-stone-600">Área Útil Computável:</span>
               <span className="font-mono tabular-nums font-bold text-base text-[#14171A]">
-                {areaUtilComputavel} m² / 250 m²
+                {areaUtilComputavel} m² / {tetoPequenoPorteM2} m²
               </span>
             </div>
             <div className="text-xs font-semibold text-[#1E3A2F]">

@@ -25,10 +25,12 @@ import {
   SimulationInput,
   SituacaoEventoId,
 } from '../data/decretoData';
-import { parseLei2775Text } from '../data/lei2775Data';
+import { LeiArtigo, parseLei2775Text } from '../data/lei2775Data';
+import { NormaDocumento } from '../data/normativeRepository';
 import {
   ComplianceReport,
   MedidaCorretivaSugerida,
+  NormativeRuntimeContext,
   PrioridadeMedida,
   VereditoNivel,
   runSimulation,
@@ -50,6 +52,11 @@ interface ScenarioSimulatorViewProps {
   input: SimulationInput;
   onChangeInput: (next: SimulationInput) => void;
   onOpenAuditTab: () => void;
+  activeDecretoDoc?: NormaDocumento;
+  activeLeiDocs?: NormaDocumento[];
+  activeLeiArtigos?: LeiArtigo[];
+  onOpenAcervoTab?: () => void;
+  onAddLeiToAcervo?: (rawText: string) => void;
 }
 
 const VEREDITO_STYLE: Record<
@@ -112,10 +119,11 @@ function buildMarkdownReport(
   includedCorrectiveActions: MedidaCorretivaSugerida[] = []
 ): string {
   const lines: string[] = [
-    `# Relatório Automático de Conformidade Normativa — Minuta do Decreto SIM Camaquã/RS`,
+    `# Relatório Automático de Conformidade Normativa — ${report.documentoNormativoBase}`,
     `Regulamentação da Lei Municipal nº 2.775/2025 · Gerado em ${report.timestampGeracao}`,
     ``,
     `## 1. Identificação do Cenário Simulado`,
+    `- **Norma Regulamentar Base:** ${report.documentoNormativoBase}`,
     `- **Estabelecimento:** ${input.nomeEstabelecimento || 'Não informado'}`,
     `- **Natureza Jurídica:** ${
       input.naturezaJuridica === 'agroindustria_familiar_caf'
@@ -226,6 +234,11 @@ export function ScenarioSimulatorView({
   input,
   onChangeInput,
   onOpenAuditTab,
+  activeDecretoDoc,
+  activeLeiDocs = [],
+  activeLeiArtigos = [],
+  onOpenAcervoTab,
+  onAddLeiToAcervo,
 }: ScenarioSimulatorViewProps) {
   const [selectedPresetId, setSelectedPresetId] = useState<string>(CENARIOS_PREDEFINIDOS[0].id);
   const [builderStep, setBuilderStep] = useState<BuilderStep>('situacoes');
@@ -263,8 +276,28 @@ export function ScenarioSimulatorView({
     }
   });
 
-  const artigosLeiImportados = useMemo(() => parseLei2775Text(rawLeiText), [rawLeiText]);
-  const report = runSimulation(input, artigosLeiImportados);
+  const localLeiArtigos = useMemo(
+    () => parseLei2775Text(rawLeiText, 'Lei Municipal nº 2.775/2025'),
+    [rawLeiText]
+  );
+  const artigosLeiImportados =
+    activeLeiArtigos.length > 0 ? activeLeiArtigos : localLeiArtigos;
+
+  const runtimeContext: NormativeRuntimeContext | undefined = useMemo(() => {
+    if (!activeDecretoDoc && activeLeiDocs.length === 0) return undefined;
+    return {
+      documentoPrincipalTitulo: activeDecretoDoc?.titulo,
+      infracoesCatalogo: activeDecretoDoc?.infracoesExtraidas,
+      auditoriaCatalogo: activeDecretoDoc?.auditoriaExtraida,
+      parametros: activeDecretoDoc?.parametros,
+      leiRotulo:
+        activeLeiDocs.length > 0
+          ? activeLeiDocs.map((d) => d.titulo).join(' + ')
+          : undefined,
+    };
+  }, [activeDecretoDoc, activeLeiDocs]);
+
+  const report = runSimulation(input, artigosLeiImportados, runtimeContext);
   const vStyle = VEREDITO_STYLE[report.veredito];
   const VereditoIcon = vStyle.Icon;
 
@@ -351,6 +384,9 @@ export function ScenarioSimulatorView({
       }
     } catch {
       // ignore storage errors
+    }
+    if (text.trim() && onAddLeiToAcervo) {
+      onAddLeiToAcervo(text);
     }
   };
 
@@ -444,10 +480,22 @@ export function ScenarioSimulatorView({
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div>
             <h1 className="font-serif text-xl sm:text-2xl font-bold text-[#14171A] tracking-tight">
-              Simulador de Impacto Normativo — Minuta do Decreto SIM
+              Simulador de Impacto Normativo — {report.documentoNormativoBase}
             </h1>
             <p className="text-xs text-stone-600 mt-1">
               Configure o estabelecimento e as ocorrências à esquerda; acompanhe o veredito, multas e obrigações à direita.
+              {onOpenAcervoTab && (
+                <>
+                  {' '}
+                  <button
+                    type="button"
+                    onClick={onOpenAcervoTab}
+                    className="font-semibold text-[#1E3A2F] underline underline-offset-2 cursor-pointer"
+                  >
+                    Trocar ou adicionar minuta/decreto/lei
+                  </button>
+                </>
+              )}
             </p>
           </div>
 
@@ -1678,27 +1726,42 @@ export function ScenarioSimulatorView({
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-stone-200 pb-2">
                     <div>
                       <h3 className="text-sm font-bold text-[#14171A]">
-                        Confronto Normativo: Impacto Simulado × Lei Municipal nº 2.775/2025
+                        Confronto Normativo: Impacto Simulado × Leis e Normas de Referência
                       </h3>
                       <p className="text-[11px] text-stone-500 mt-0.5">
                         {report.confrontoNormativo.possuiTextoLiteralLei
-                          ? `Confrontando com ${artigosLeiImportados.length} dispositivo(s) literal(is) carregado(s) da Lei nº 2.775/2025.`
+                          ? `Confrontando com ${artigosLeiImportados.length} dispositivo(s) literal(is)${
+                              activeLeiDocs.length > 0
+                                ? ` (${activeLeiDocs.map((d) => d.titulo).join(', ')})`
+                                : ' carregado(s) da Lei nº 2.775/2025'
+                            }.`
                           : 'Baseado nas remissões expressas da Minuta (Arts. 1º, 2º § 2º e 11 da Lei). Texto integral da Lei nº 2.775/2025 não anexado.'}
                       </p>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => setShowLeiImporter((prev) => !prev)}
-                      className="no-print inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-[#1E3A2F] bg-white border border-[#1E3A2F]/40 rounded-md hover:bg-[#1E3A2F] hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer self-start sm:self-auto"
-                    >
-                      <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>
-                        {report.confrontoNormativo.possuiTextoLiteralLei
-                          ? 'Editar Texto da Lei 2.775'
-                          : 'Carregar Lei nº 2.775/2025'}
-                      </span>
-                    </button>
+                    <div className="no-print flex flex-wrap items-center gap-2 self-start sm:self-auto shrink-0">
+                      {onOpenAcervoTab && (
+                        <button
+                          type="button"
+                          onClick={onOpenAcervoTab}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-stone-700 bg-white border border-stone-300 rounded-md hover:bg-stone-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                        >
+                          <span>Gerenciar no Acervo</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setShowLeiImporter((prev) => !prev)}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-[#1E3A2F] bg-white border border-[#1E3A2F]/40 rounded-md hover:bg-[#1E3A2F] hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>
+                          {report.confrontoNormativo.possuiTextoLiteralLei
+                            ? 'Colar / Atualizar Lei'
+                            : 'Carregar Lei nº 2.775/2025'}
+                        </span>
+                      </button>
+                    </div>
                   </div>
 
                   {showLeiImporter && (
