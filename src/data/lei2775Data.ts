@@ -71,7 +71,8 @@ export function parseLei2775Text(rawText: string, fonteDocumento?: string): LeiA
   if (!cleaned) return [];
 
   // Divide nos inícios de artigo: "Art. 1º", "Art. 2º", "Art. 10.", "Art. 11 -" etc.
-  const regex = /(?:^|\n)\s*(Art\.?\s*(\d+)[º°.]?\s*[-–.]?\s*)/gi;
+  // Case-sensitive em "Art" / "ART" para não confundir remissões em minúsculas ("art. 19") no início de linha quebrada do PDF.
+  const regex = /(?:^|\n)\s*((?:Art|ART)\.?\s*(\d+)[º°.]?\s*[-–.]?\s*)/g;
   const matches: Array<{ index: number; numero: number; rotulo: string }> = [];
   let match: RegExpExecArray | null;
 

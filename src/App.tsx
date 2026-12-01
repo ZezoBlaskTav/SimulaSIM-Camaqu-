@@ -11,7 +11,6 @@ import {
   SimulationInput,
   SituacaoEventoId,
 } from './data/decretoData';
-import { parseLei2775Text } from './data/lei2775Data';
 import {
   BUILTIN_NORMA_DOCS,
   NormaDocumento,
@@ -134,28 +133,21 @@ export default function App() {
   // Acervo Normativo (Minutas, Decretos, Leis e Normas Complementares)
   const [customDocs, setCustomDocs] = useState<NormaDocumento[]>(() => loadCustomNormaDocs());
   const [builtinOverrides, setBuiltinOverrides] = useState<
-    Record<string, { texto: string; artigos: ReturnType<typeof parseLei2775Text>; numPaginas?: number }>
+    Record<string, NormaDocumento>
   >({});
   const [activeDecretoId, setActiveDecretoId] = useState<string>(() => loadActiveDecretoId());
   const [activeLeiIds, setActiveLeiIds] = useState<string[]>(() => loadActiveLeiIds());
 
   const allDocs = useMemo<NormaDocumento[]>(() => {
-    const hydratedBuiltins = BUILTIN_NORMA_DOCS.map((doc) => {
-      const ov = builtinOverrides[doc.id];
-      if (!ov) return doc;
-      return {
-        ...doc,
-        textoIntegral: ov.texto,
-        artigos: ov.artigos,
-        numPaginas: ov.numPaginas ?? doc.numPaginas,
-        parametros: {
-          ...doc.parametros,
-          totalArtigos: ov.artigos.filter((a) => a.numero > 0).length || doc.parametros.totalArtigos,
-        },
-      };
-    });
+    const hydratedBuiltins = BUILTIN_NORMA_DOCS.map((doc) => builtinOverrides[doc.id] ?? doc);
     return [...hydratedBuiltins, ...customDocs];
   }, [builtinOverrides, customDocs]);
+
+  const regulatoryDocs = useMemo(
+    () =>
+      allDocs.filter((d) => d.tipo === 'minuta_decreto' || d.tipo === 'decreto_vigente'),
+    [allDocs]
+  );
 
   const activeDecretoDoc = useMemo(() => {
     return (
@@ -196,53 +188,77 @@ export default function App() {
     });
   };
 
-  const handleAddDoc = (doc: NormaDocumento, activateOnAdd: boolean) => {
-    setCustomDocs((prev) => {
-      const next = [doc, ...prev];
-      saveCustomNormaDocs(next);
-      return next;
-    });
+  const handleAddDoc = (
+    doc: NormaDocumento,
+    activateOnAdd: boolean
+  ): { ok: boolean; error?: string } => {
+    const next = [doc, ...customDocs];
+    setCustomDocs(next);
+    const saveResult = saveCustomNormaDocs(next);
+
     if (activateOnAdd) {
       if (doc.tipo === 'minuta_decreto' || doc.tipo === 'decreto_vigente') {
         handleSelectActiveDecreto(doc.id);
       } else {
         setActiveLeiIds((prev) => {
-          const next = prev.includes(doc.id) ? prev : [...prev, doc.id];
-          saveActiveLeiIds(next);
-          return next;
+          const nextIds = prev.includes(doc.id) ? prev : [...prev, doc.id];
+          saveActiveLeiIds(nextIds);
+          return nextIds;
         });
       }
     }
+    return saveResult;
   };
 
-  const handleUpdateDocText = (id: string, texto: string, numPaginas?: number) => {
+  const handleUpdateDocText = (
+    id: string,
+    texto: string,
+    numPaginas?: number
+  ): { ok: boolean; error?: string } => {
     const targetBuiltin = BUILTIN_NORMA_DOCS.find((d) => d.id === id);
     if (targetBuiltin) {
-      const artigos = parseLei2775Text(texto, targetBuiltin.titulo);
+      const reparsed = parseNormativeDocument(texto, {
+        id: targetBuiltin.id,
+        titulo: targetBuiltin.titulo,
+        tipo: targetBuiltin.tipo,
+        numeroAno: targetBuiltin.numeroAno,
+        dataVersao: targetBuiltin.dataVersao,
+        esfera: targetBuiltin.esfera,
+        origemArquivo: targetBuiltin.origemArquivo,
+        numPaginas: numPaginas ?? targetBuiltin.numPaginas,
+      });
       setBuiltinOverrides((prev) => ({
         ...prev,
-        [id]: { texto, artigos, numPaginas },
+        [id]: {
+          ...reparsed,
+          builtIn: true,
+          baselineKind: targetBuiltin.baselineKind,
+          pdfUrl: targetBuiltin.pdfUrl,
+          notasResumo: targetBuiltin.notasResumo,
+          infracoesExtraidas:
+            reparsed.infracoesExtraidas.length > 0
+              ? reparsed.infracoesExtraidas
+              : targetBuiltin.infracoesExtraidas,
+        },
       }));
-      return;
+      return { ok: true };
     }
 
-    setCustomDocs((prev) => {
-      const next = prev.map((d) => {
-        if (d.id !== id) return d;
-        return parseNormativeDocument(texto, {
-          id: d.id,
-          titulo: d.titulo,
-          tipo: d.tipo,
-          numeroAno: d.numeroAno,
-          dataVersao: d.dataVersao,
-          esfera: d.esfera,
-          origemArquivo: d.origemArquivo,
-          numPaginas: numPaginas ?? d.numPaginas,
-        });
+    const next = customDocs.map((d) => {
+      if (d.id !== id) return d;
+      return parseNormativeDocument(texto, {
+        id: d.id,
+        titulo: d.titulo,
+        tipo: d.tipo,
+        numeroAno: d.numeroAno,
+        dataVersao: d.dataVersao,
+        esfera: d.esfera,
+        origemArquivo: d.origemArquivo,
+        numPaginas: numPaginas ?? d.numPaginas,
       });
-      saveCustomNormaDocs(next);
-      return next;
     });
+    setCustomDocs(next);
+    return saveCustomNormaDocs(next);
   };
 
   const handleDeleteDoc = (id: string) => {
@@ -354,6 +370,14 @@ export default function App() {
             auditoriaItems={activeDecretoDoc?.auditoriaExtraida}
             documentoTitulo={activeDecretoDoc?.titulo}
             totalArtigos={activeDecretoDoc?.parametros.totalArtigos}
+            activeDoc={activeDecretoDoc}
+            regulatoryDocs={regulatoryDocs}
+            onSelectActiveDecreto={handleSelectActiveDecreto}
+            onAddAndActivateDoc={(doc) => handleAddDoc(doc, true)}
+            onOpenAcervoTab={() => {
+              setActiveTab('acervo');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
           />
         )}
 

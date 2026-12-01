@@ -358,6 +358,73 @@ function parseInfracoesFromArticles(
   return items.sort((a, b) => a.numero - b.numero);
 }
 
+export interface BaselineCheckStatus {
+  id: string;
+  dispositivo: string;
+  titulo: string;
+  resolvido: boolean;
+}
+
+export function evaluateBaselineChecklist(doc: NormaDocumento): BaselineCheckStatus[] {
+  const isRegulatory = doc.tipo === 'minuta_decreto' || doc.tipo === 'decreto_vigente';
+  if (!isRegulatory) return [];
+
+  const activeIds = new Set(doc.auditoriaExtraida.map((item) => item.id));
+  const hasAny = (...ids: string[]) => ids.some((id) => activeIds.has(id));
+
+  // Para os built-ins sem texto extraído, usa o auditoriaExtraida estático; para textos extraídos/personalizados, usa os achados dinâmicos.
+  return [
+    {
+      id: 'aud-130',
+      dispositivo: 'Art. 130, §§ 1º a 4º e § 6º, I',
+      titulo: 'Remissão das infrações corrigida para Art. 129',
+      resolvido: !hasAny('aud-130'),
+    },
+    {
+      id: 'aud-132',
+      dispositivo: 'Art. 132, caput e § 1º',
+      titulo: 'Remissão de multas e dosimetria ajustada para Arts. 131 e 130',
+      resolvido: !hasAny('aud-132', 'auto-selfref-132'),
+    },
+    {
+      id: 'aud-67',
+      dispositivo: 'Art. 67 / Art. 68',
+      titulo: 'Separação da numeração dupla "Art. 67 Art. 68"',
+      resolvido: !hasAny('aud-67', 'auto-glued-67-68', 'auto-dup-art-68'),
+    },
+    {
+      id: 'aud-132-susaf',
+      dispositivo: 'Art. 132, § 3º (SUSAF-RS)',
+      titulo: 'Ressalva explícita do piso mínimo de 10 URMs na redução de 50%',
+      resolvido: !hasAny('aud-132-susaf'),
+    },
+    {
+      id: 'aud-41',
+      dispositivo: 'Art. 41, caput',
+      titulo: 'Remissão circular do Art. 41 ajustada para o Art. 40',
+      resolvido: !hasAny('aud-41', 'auto-selfref-41'),
+    },
+    {
+      id: 'aud-16',
+      dispositivo: 'Art. 16, §§ 3º e 4º',
+      titulo: 'Unificação dos parágrafos duplicados de Beneficiamento de Leite',
+      resolvido: !hasAny('aud-16', 'auto-dup-para-16-2', 'auto-dup-para-16-3'),
+    },
+    {
+      id: 'aud-19-ref',
+      dispositivo: 'Arts. 30 § 10, 33 § 2º e 53 § 3º II',
+      titulo: 'Remissão corrigida de "§ 4º do art. 19" para "§ 4º do art. 18"',
+      resolvido: !hasAny('aud-19-ref'),
+    },
+    {
+      id: 'auto-pontuacao',
+      dispositivo: 'Tipografia (":." e "; e;")',
+      titulo: 'Higienização de pontuação anômala nos incisos',
+      resolvido: !hasAny('auto-pontuacao'),
+    },
+  ];
+}
+
 export function auditNormativeText(
   rawText: string,
   artigos: LeiArtigo[],
@@ -375,23 +442,26 @@ export function auditNormativeText(
   if (!rawText.trim()) return achados;
 
   // 1. Rótulo duplo colado ("Art. 67 Art. 68")
-  const gluedRegex = /Art\.?\s*(\d+)[º°.]?\s+Art\.?\s*(\d+)[º°.]?[^\n]*/gi;
+  const gluedRegex = /(?:^|\n)\s*(?:Art|ART)\.?\s*(\d+)[º°.]?\s+(?:Art|ART)\.?\s*(\d+)[º°.]?[^\n]*/g;
   let m: RegExpExecArray | null;
   while ((m = gluedRegex.exec(rawText)) !== null) {
+    const is6768 = m[1] === '67' && m[2] === '68';
     addFinding({
-      id: `auto-glued-${m[1]}-${m[2]}`,
-      dispositivo: `Art. ${m[1]} / Art. ${m[2]} (Rótulo duplo)`,
+      id: is6768 ? 'aud-67' : `auto-glued-${m[1]}-${m[2]}`,
+      dispositivo: is6768
+        ? 'Art. 67 / Art. 68 (Numeração duplicada)'
+        : `Art. ${m[1]} / Art. ${m[2]} (Rótulo duplo)`,
       pagina: 'Detecção automática no texto',
       severidade: 'alta',
       titulo: `Numeração dupla colada "Art. ${m[1]} Art. ${m[2]}"`,
-      textoAtual: m[0].slice(0, 180),
+      textoAtual: m[0].trim().slice(0, 180),
       problemaIdentificado:
         'Dois prefixos de artigo aparecem na mesma abertura, quebrando a sequência numérica e gerando risco de ambiguidade em remissões posteriores.',
-      sugestaoRedacao: `Manter apenas "Art. ${m[1]}" na abertura deste dispositivo e renumerar o artigo subsequente se necessário.`,
+      sugestaoRedacao: `Manter apenas "Art. ${m[1]}" na abertura deste dispositivo e renumerar ou revisar o Art. ${m[2]} subsequente.`,
     });
   }
 
-  // 2. Artigos duplicados (mesmo número repetido em aberturas diferentes)
+  // 2. Artigos duplicados (mesmo número repetido em aberturas reais com "Art.")
   const counts = new Map<number, number>();
   for (const art of artigos) {
     if (art.numero > 0) {
@@ -414,25 +484,30 @@ export function auditNormativeText(
     }
   }
 
-  // 3. Remissão circular dentro do próprio artigo (ex.: Art. 41 citando art. 41; Art. 132 citando art. 132)
+  // 3. Remissão circular dentro do próprio artigo (ex.: Art. 41 citando "o art. 41"; Art. 132 citando "art. 132")
   for (const art of artigos) {
     if (art.numero <= 0) continue;
     const caput = art.textoLiteral.split(/\n\s*§/)[0] ?? art.textoLiteral;
     const selfRefRegex = new RegExp(
-      `(?:de que trata|disposto no|caput do|na forma do)\\s+(?:inciso\\s+[IVXLCD]+\\s+(?:do\\s+caput\\s+)?do\\s+)?art\\.?\\s*${art.numero}[º°]?(?!\\d)`,
+      `(?:de que trata|dispost[oa]s?\\s+n[oa]|caput\\s+d[oa]|na\\s+forma\\s+d[oa]|previst[oa]s?\\s+n[oa])\\s*(?:o|a|os|as)?\\s*(?:inciso\\s+[IVXLCD]+\\s+(?:do\\s+caput\\s+)?d[oa]\\s+)?art\\.?\\s*${art.numero}[º°]?(?!\\d)`,
       'i'
     );
     const selfMatch = caput.match(selfRefRegex);
     if (selfMatch) {
+      const canonicalId =
+        art.numero === 41 ? 'aud-41' : art.numero === 132 ? 'aud-132' : `auto-selfref-${art.numero}`;
       addFinding({
-        id: `auto-selfref-${art.numero}`,
+        id: canonicalId,
         dispositivo: `${art.rotulo}, caput`,
         pagina: 'Detecção automática no texto',
         severidade: art.numero >= 120 ? 'alta' : 'media',
-        titulo: `Possível remissão circular ao próprio ${art.rotulo}`,
-        textoAtual: caput.slice(0, 220),
-        problemaIdentificado: `O caput do ${art.rotulo} contém a expressão "${selfMatch[0]}", remetendo a si próprio em vez do artigo antecedente ou relacionado.`,
-        sugestaoRedacao: `Conferir se a remissão correta aponta para o Art. ${Math.max(1, art.numero - 1)} ou outro dispositivo específico.`,
+        titulo:
+          art.numero === 41
+            ? 'Remissão circular no Art. 41 sobre reformas e alterações estruturais'
+            : `Possível remissão circular ao próprio ${art.rotulo}`,
+        textoAtual: caput.replace(/\s+/g, ' ').slice(0, 220),
+        problemaIdentificado: `O caput do ${art.rotulo} contém a expressão "${selfMatch[0].replace(/\s+/g, ' ')}", remetendo a si próprio em vez do artigo antecedente ou relacionado.`,
+        sugestaoRedacao: `Corrigir a remissão para o Art. ${Math.max(1, art.numero - 1)} ou outro dispositivo correspondente.`,
       });
     }
   }
@@ -446,7 +521,7 @@ export function auditNormativeText(
       pagina: 'Detecção automática no texto',
       severidade: 'alta',
       titulo: 'Remissão errada nos parágrafos classificatórios das infrações (cita Art. 130)',
-      textoAtual: art130.textoLiteral.slice(0, 220),
+      textoAtual: art130.textoLiteral.replace(/\s+/g, ' ').slice(0, 220),
       problemaIdentificado:
         'Os parágrafos classificatórios do Art. 130 citam "do art. 130" quando o rol completo das infrações (incisos I a L) encontra-se no Art. 129.',
       sugestaoRedacao: 'Substituir "do art. 130" por "do art. 129" nos §§ 1º a 4º e no § 6º I.',
@@ -456,7 +531,7 @@ export function auditNormativeText(
   // 5. Remissão ao § 4º do art. 19 quando art. 19 não tem § 4º
   const art19 = artigos.find((a) => a.numero === 19);
   const art19HasP4 = art19 ? /§\s*4[º°]/.test(art19.textoLiteral) : false;
-  if (!art19HasP4 && /§\s*4[º°]\s+do\s+art\.?\s*19/i.test(rawText)) {
+  if (!art19HasP4 && /§\s*4[º°]\s+d[oa]\s+art\.?\s*19(?!\d)/i.test(rawText)) {
     addFinding({
       id: 'aud-19-ref',
       dispositivo: 'Remissão ao § 4º do art. 19',
@@ -471,43 +546,76 @@ export function auditNormativeText(
   }
 
   // 6. Redução de 50% do SUSAF-RS abaixo do piso de 10 URMs
-  if (/reduzido\s+em\s+até\s+50%|50%\s*\([^)]+\).*susaf/i.test(rawText) && /de\s+10\s+a\s+500/i.test(rawText)) {
-    if (!/respeitado\s+o\s+(?:limite\s+)?mínimo\s+de\s+10/i.test(rawText)) {
+  const art132 = artigos.find((a) => a.numero === 132);
+  const escopo132 = art132 ? art132.textoLiteral : rawText;
+  const hasSusaf50 =
+    /(?:reduzido\s+em\s+até\s+50%|redução\s+de\s+até\s+50%|50%\s*\([^)]+\)[\s\S]{0,160}?susaf|susaf[\s\S]{0,220}?50%)/i.test(
+      escopo132
+    );
+  const hasPiso10 = /de\s+10\s+a\s+500/i.test(escopo132) || /de\s+10\s*\([^)]+\)\s*a\s+50/i.test(escopo132);
+  if (hasSusaf50 && hasPiso10) {
+    const hasExplicitFloor10 =
+      /(?:respeitad[oa]s?|observad[oa]s?|mantid[oa]s?|garantid[oa]s?|assegurad[oa]s?|salvo|vedad[oa]|não\s+(?:podendo\s+(?:ser|resultar\s+em\s+valor)\s+)?inferior|piso|limite\s+mínimo|mínim[oa]\s+(?:legal\s+)?de)[\s\S]{0,90}?10\s*(?:\([^)]+\)\s*)?URMs?/i.test(
+        escopo132
+      ) ||
+      /mínimo\s+de\s+10\s*(?:\([^)]+\)\s*)?URMs?/i.test(escopo132);
+    if (!hasExplicitFloor10) {
       addFinding({
         id: 'aud-132-susaf',
         dispositivo: 'Art. 132, § 3º vs. piso de 10 URMs',
         pagina: 'Detecção automática no texto',
         severidade: 'alta',
         titulo: 'Redução de 50% (SUSAF-RS) pode gerar multa abaixo do mínimo legal de 10 URMs',
-        textoAtual: 'Previsão de multa mínima de 10 URMs combinada com redução de até 50%.',
+        textoAtual: 'Previsão de multa mínima de 10 URMs combinada com redução de até 50% sem ressalva explícita do piso de 10 URMs.',
         problemaIdentificado:
           'Aplicar 50% de redução sobre o piso de 10 URMs resulta em 5 URMs, conflitando com o piso de 10 URMs atribuído ao Art. 11 da Lei nº 2.775/2025.',
         sugestaoRedacao:
-          'Explicitar que a redução de até 50% observará o piso legal mínimo de 10 URMs previsto na Lei Municipal nº 2.775/2025.',
+          'Explicitar no § 3º do art. 132 que a redução observará o limite mínimo de 10 (dez) URMs previsto na Lei Municipal nº 2.775/2025.',
       });
     }
   }
 
-  // 7. Parágrafos consecutivos muito semelhantes no mesmo artigo (ex.: Art. 16 §§ 3º e 4º)
+  // 7. Parágrafos consecutivos praticamente idênticos no mesmo artigo (ex.: Art. 16 §§ 3º e 4º)
+  const normalizeParaTokens = (para: string): string[] => {
+    const cleaned = para
+      .replace(/^§\s*\d+[º°]?\s*/i, '')
+      .replace(/^para\s+os\s+fins\s+deste\s+decreto,?\s*/i, '')
+      .replace(/^entende-se\s+por\s+/i, '')
+      .toLowerCase()
+      .replace(/[^a-záéíóúâêôãõç0-9\s]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    return cleaned.split(' ').filter((w) => w.length > 2);
+  };
+
   for (const art of artigos) {
     const paragrafos = art.textoLiteral.split(/\n(?=§\s*\d+)/);
     for (let i = 0; i < paragrafos.length - 1; i++) {
-      const a = paragrafos[i].toLowerCase().replace(/[^a-záéíóúâêôãõç\s]/g, '').slice(15, 110);
-      const b = paragrafos[i + 1].toLowerCase().replace(/[^a-záéíóúâêôãõç\s]/g, '').slice(15, 110);
-      if (a.length > 40 && b.length > 40) {
-        const wordsA = new Set(a.split(/\s+/));
-        const wordsB = b.split(/\s+/);
-        const overlap = wordsB.filter((w) => wordsA.has(w)).length / Math.max(1, wordsB.length);
-        if (overlap > 0.65) {
+      if (!/^§\s*\d+/.test(paragrafos[i].trim()) || !/^§\s*\d+/.test(paragrafos[i + 1].trim())) {
+        continue;
+      }
+      const tokensA = normalizeParaTokens(paragrafos[i]);
+      const tokensB = normalizeParaTokens(paragrafos[i + 1]);
+      if (tokensA.length >= 16 && tokensB.length >= 16) {
+        const setA = new Set(tokensA);
+        const setB = new Set(tokensB);
+        let intersection = 0;
+        for (const w of setA) {
+          if (setB.has(w)) intersection++;
+        }
+        const union = new Set([...setA, ...setB]).size;
+        const jaccard = intersection / Math.max(1, union);
+        if (jaccard >= 0.78) {
           addFinding({
-            id: `auto-dup-para-${art.numero}-${i}`,
-            dispositivo: `${art.rotulo}, parágrafos consecutivos`,
+            id: art.numero === 16 ? 'aud-16' : `auto-dup-para-${art.numero}-${i}`,
+            dispositivo:
+              art.numero === 16 ? 'Art. 16, §§ 3º e 4º' : `${art.rotulo}, parágrafos consecutivos`,
             pagina: 'Detecção automática no texto',
             severidade: 'media',
-            titulo: `Parágrafos com redação redundante detectados no ${art.rotulo}`,
-            textoAtual: `${paragrafos[i].slice(0, 120)}... / ${paragrafos[i + 1].slice(0, 120)}...`,
+            titulo: `Parágrafos com redação duplicada detectados no ${art.rotulo}`,
+            textoAtual: `${paragrafos[i].replace(/\s+/g, ' ').slice(0, 110)}... / ${paragrafos[i + 1].replace(/\s+/g, ' ').slice(0, 110)}...`,
             problemaIdentificado:
-              'Dois parágrafos consecutivos possuem alta sobreposição textual, indicando possível duplicação na compilação da minuta.',
+              'Dois parágrafos consecutivos possuem conteúdo praticamente idêntico, indicando duplicação na compilação da minuta.',
             sugestaoRedacao: `Consolidar ou suprimir o parágrafo redundante no ${art.rotulo} e renumerar os seguintes.`,
           });
           break;
@@ -687,12 +795,113 @@ export function compareNormativeDocs(
   };
 }
 
+export function inferMetadataFromTextAndName(text: string, fileName?: string): {
+  titulo?: string;
+  numeroAno?: string;
+  tipo?: NormaTipo;
+} {
+  const header = text.slice(0, 500);
+  const sample = text.slice(0, 1400);
+  const res: { titulo?: string; numeroAno?: string; tipo?: NormaTipo } = {};
+
+  const decretoHeaderMatch = header.match(
+    /(?:^|\n)\s*(?:MINUTA(?:\s+DE)?\s+)?DECRETO\s+(?:MUNICIPAL\s+)?N[º°.]?\s*([\d._\/-]+)?/i
+  );
+  const isDecreeByBody = /DECRETA:/i.test(sample);
+  const isDecreeByName = Boolean(fileName && /\b(?:minuta|decreto)\b/i.test(fileName));
+  const isMinutaHint =
+    /\bminuta\b/i.test(header) ||
+    Boolean(fileName && /\bminuta\b/i.test(fileName)) ||
+    /DECRETO\s+(?:MUNICIPAL\s+)?N[º°.]?\s*[_X.]+/i.test(header);
+
+  const inHeaderMatch = header.match(
+    /(?:^|\n)\s*(?:INSTRUÇÃO\s+NORMATIVA|PORTARIA|RESOLUÇÃO)\s+N[º°.]?\s*([\d.\/-]+)?/i
+  );
+  const leiHeaderMatch = header.match(
+    /(?:^|\n)\s*(?:PROJETO\s+DE\s+)?LEI\s+(?:MUNICIPAL\s+|FEDERAL\s+|COMPLEMENTAR\s+)?N[º°.]?\s*([\d.\/-]+)?/i
+  );
+
+  // Prioriza a epígrafe real do documento para não confundir "Decreto que regulamenta a Lei nº 2.775" com uma Lei.
+  if (decretoHeaderMatch || isDecreeByBody || isDecreeByName) {
+    const rawNum = decretoHeaderMatch?.[1]?.replace(/[_.\s]+/g, '').trim();
+    const hasConcreteNum = Boolean(rawNum && /\d/.test(rawNum));
+    res.tipo = isMinutaHint || !hasConcreteNum ? 'minuta_decreto' : 'decreto_vigente';
+    res.numeroAno = hasConcreteNum
+      ? `${res.tipo === 'minuta_decreto' ? 'Minuta · ' : ''}Decreto nº ${decretoHeaderMatch![1]}`
+      : 'Minuta de Decreto';
+  } else if (inHeaderMatch) {
+    res.tipo = 'norma_complementar';
+    res.numeroAno = inHeaderMatch[0].replace(/\s+/g, ' ').trim();
+  } else if (leiHeaderMatch) {
+    res.tipo = 'lei';
+    res.numeroAno = leiHeaderMatch[1] ? `Lei nº ${leiHeaderMatch[1]}` : 'Lei';
+  } else {
+    const leiFallback = sample.match(
+      /\bLEI\s+(?:MUNICIPAL\s+|FEDERAL\s+|COMPLEMENTAR\s+)?N[º°]?\s*([\d.\/-]+)/i
+    );
+    if (leiFallback) {
+      res.tipo = 'lei';
+      res.numeroAno = `Lei nº ${leiFallback[1]}`;
+    }
+  }
+
+  if (fileName) {
+    const cleanBase = fileName.replace(/\.(pdf|txt|md)$/i, '').replace(/[_-]+/g, ' ').trim();
+    if (cleanBase) {
+      res.titulo = cleanBase.charAt(0).toUpperCase() + cleanBase.slice(1);
+    }
+  }
+  return res;
+}
+
 export function loadCustomNormaDocs(): NormaDocumento[] {
   try {
     const raw = localStorage.getItem(ACERVO_DOCS_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as NormaDocumento[];
-      if (Array.isArray(parsed)) return parsed;
+      if (Array.isArray(parsed)) {
+        let repaired = false;
+        const normalized = parsed.map((doc) => {
+          const textoRestaurado =
+            doc.textoIntegral && doc.textoIntegral.trim()
+              ? doc.textoIntegral
+              : doc.artigos.map((a) => a.textoLiteral).join('\n\n');
+
+          // Auto-repara minutas/decretos classificados incorretamente como "lei" pela heurística anterior
+          const head = textoRestaurado.slice(0, 600);
+          const isMisclassifiedDecree =
+            doc.tipo === 'lei' &&
+            /(?:^|\n)\s*(?:MINUTA(?:\s+DE)?\s+)?DECRETO\b/i.test(head) &&
+            /DECRETA:/i.test(textoRestaurado.slice(0, 1500));
+
+          if (isMisclassifiedDecree) {
+            repaired = true;
+            const inferredTipo: NormaTipo = /minuta/i.test(head) || /minuta/i.test(doc.titulo) || /DECRETO\s+N[º°.]?\s*[_X.]+/i.test(head)
+              ? 'minuta_decreto'
+              : 'decreto_vigente';
+            return parseNormativeDocument(textoRestaurado, {
+              id: doc.id,
+              titulo: doc.titulo,
+              tipo: inferredTipo,
+              numeroAno: doc.numeroAno.startsWith('Lei ') ? 'Minuta de Decreto' : doc.numeroAno,
+              dataVersao: doc.dataVersao,
+              esfera: doc.esfera,
+              origemArquivo: doc.origemArquivo,
+              numPaginas: doc.numPaginas,
+            });
+          }
+
+          if (!doc.textoIntegral && textoRestaurado) {
+            return { ...doc, textoIntegral: textoRestaurado };
+          }
+          return doc;
+        });
+
+        if (repaired) {
+          saveCustomNormaDocs(normalized);
+        }
+        return normalized;
+      }
     }
 
     // Migração automática caso o usuário já tenha importado a Lei 2.775 anteriormente
@@ -717,11 +926,27 @@ export function loadCustomNormaDocs(): NormaDocumento[] {
   return [];
 }
 
-export function saveCustomNormaDocs(docs: NormaDocumento[]): void {
+export function saveCustomNormaDocs(
+  docs: NormaDocumento[]
+): { ok: boolean; error?: string } {
   try {
     localStorage.setItem(ACERVO_DOCS_STORAGE_KEY, JSON.stringify(docs));
+    return { ok: true };
   } catch {
-    // ignore quota/storage errors
+    // Fallback para evitar estouro de cota (~5MB): omite textoIntegral duplicado quando artigos já existem
+    try {
+      const compacted = docs.map((d) =>
+        d.artigos.length > 0 ? { ...d, textoIntegral: '' } : d
+      );
+      localStorage.setItem(ACERVO_DOCS_STORAGE_KEY, JSON.stringify(compacted));
+      return { ok: true };
+    } catch {
+      return {
+        ok: false,
+        error:
+          'O documento está ativo nesta sessão, mas excedeu o limite de armazenamento local do navegador. Remova versões antigas do Acervo se quiser salvá-lo permanentemente.',
+      };
+    }
   }
 }
 

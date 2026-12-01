@@ -22,6 +22,7 @@ import {
   NormaDocumento,
   NormaTipo,
   compareNormativeDocs,
+  inferMetadataFromTextAndName,
   parseNormativeDocument,
 } from '../data/normativeRepository';
 import { extractTextFromPdfFile, extractTextFromPdfUrl } from '../utils/pdfTextExtractor';
@@ -32,48 +33,13 @@ interface AcervoNormativoViewProps {
   activeLeiIds: string[];
   onSelectActiveDecreto: (id: string) => void;
   onToggleActiveLei: (id: string) => void;
-  onAddDoc: (doc: NormaDocumento, activateOnAdd: boolean) => void;
-  onUpdateDocText: (id: string, texto: string, numPaginas?: number) => void;
+  onAddDoc: (doc: NormaDocumento, activateOnAdd: boolean) => { ok: boolean; error?: string };
+  onUpdateDocText: (id: string, texto: string, numPaginas?: number) => { ok: boolean; error?: string };
   onDeleteDoc: (id: string) => void;
   onNavigateTab: (tab: ActiveTab) => void;
 }
 
 type InspectorTab = 'artigos' | 'infracoes' | 'auditoria' | 'comparador';
-
-function inferMetadataFromTextAndName(text: string, fileName?: string): {
-  titulo?: string;
-  numeroAno?: string;
-  tipo?: NormaTipo;
-} {
-  const sample = text.slice(0, 900);
-  const res: { titulo?: string; numeroAno?: string; tipo?: NormaTipo } = {};
-
-  const decretoMatch = sample.match(/DECRETO\s+(?:MUNICIPAL\s+)?N[º°]?\s*([\d.\/-]+)/i);
-  const leiMatch = sample.match(/LEI\s+(?:MUNICIPAL\s+|FEDERAL\s+|COMPLEMENTAR\s+)?N[º°]?\s*([\d.\/-]+)/i);
-  const inMatch = sample.match(/(?:INSTRUÇÃO\s+NORMATIVA|PORTARIA|RESOLUÇÃO)\s+N[º°]?\s*([\d.\/-]+)/i);
-
-  if (leiMatch) {
-    res.tipo = 'lei';
-    res.numeroAno = `Lei nº ${leiMatch[1]}`;
-  } else if (inMatch) {
-    res.tipo = 'norma_complementar';
-    res.numeroAno = inMatch[0].replace(/\s+/g, ' ').trim();
-  } else if (/minuta/i.test(sample) || (fileName && /minuta/i.test(fileName))) {
-    res.tipo = 'minuta_decreto';
-    res.numeroAno = decretoMatch ? `Minuta · Decreto nº ${decretoMatch[1]}` : 'Minuta de Decreto';
-  } else if (decretoMatch) {
-    res.tipo = 'decreto_vigente';
-    res.numeroAno = `Decreto nº ${decretoMatch[1]}`;
-  }
-
-  if (fileName) {
-    const cleanBase = fileName.replace(/\.(pdf|txt|md)$/i, '').replace(/[_-]+/g, ' ').trim();
-    if (cleanBase) {
-      res.titulo = cleanBase.charAt(0).toUpperCase() + cleanBase.slice(1);
-    }
-  }
-  return res;
-}
 
 export function AcervoNormativoView({
   allDocs,
@@ -88,6 +54,7 @@ export function AcervoNormativoView({
 }: AcervoNormativoViewProps) {
   // Estado do formulário de inclusão/upload
   const [tipo, setTipo] = useState<NormaTipo>('minuta_decreto');
+  const [manualTipoSelected, setManualTipoSelected] = useState(false);
   const [titulo, setTitulo] = useState('');
   const [numeroAno, setNumeroAno] = useState('');
   const [dataVersao, setDataVersao] = useState(() => new Date().toLocaleDateString('pt-BR'));
@@ -98,7 +65,11 @@ export function AcervoNormativoView({
   const [activateOnSave, setActivateOnSave] = useState(true);
   const [isExtractingPdf, setIsExtractingPdf] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
-  const [saveFeedback, setSaveFeedback] = useState<string | null>(null);
+  const [saveFeedback, setSaveFeedback] = useState<{
+    message: string;
+    savedTipo: NormaTipo;
+  } | null>(null);
+  const [updatingDocId, setUpdatingDocId] = useState<string | null>(null);
 
   // Estado da biblioteca e inspetor
   const [typeFilter, setTypeFilter] = useState<'todos' | NormaTipo>('todos');
@@ -173,9 +144,9 @@ export function AcervoNormativoView({
         setRawText(extractedText);
         setNumPaginas(pages);
         const inferred = inferMetadataFromTextAndName(extractedText, file.name);
-        if (!titulo.trim() && inferred.titulo) setTitulo(inferred.titulo);
-        if (!numeroAno.trim() && inferred.numeroAno) setNumeroAno(inferred.numeroAno);
-        if (inferred.tipo) setTipo(inferred.tipo);
+        if (inferred.titulo) setTitulo(inferred.titulo);
+        if (inferred.numeroAno) setNumeroAno(inferred.numeroAno);
+        if (inferred.tipo && !manualTipoSelected) setTipo(inferred.tipo);
       }
     } catch (err) {
       setUploadError(
@@ -206,22 +177,72 @@ export function AcervoNormativoView({
       numPaginas,
     });
 
-    onAddDoc(parsed, activateOnSave);
+    const saveResult = onAddDoc(parsed, activateOnSave);
+    if (!saveResult.ok && saveResult.error) {
+      setUploadError(saveResult.error);
+    }
     setSelectedDocId(parsed.id);
-    setSaveFeedback(
-      `"${parsed.titulo}" adicionado (${parsed.artigos.length} artigos${
-        parsed.infracoesExtraidas.length > 0
-          ? `, ${parsed.infracoesExtraidas.length} infrações`
-          : ''
-      })${activateOnSave ? ' e ativado no sistema.' : '.'}`
-    );
+    setSaveFeedback({
+      message: `"${parsed.titulo}" salvo (${parsed.artigos.length} artigos, ${parsed.auditoriaExtraida.length} alerta(s) na auditoria)${
+        activateOnSave ? ' e ativado no sistema.' : '.'
+      }`,
+      savedTipo: parsed.tipo,
+    });
 
     // Limpa campos para permitir novo cadastro
+    setManualTipoSelected(false);
     setTitulo('');
     setNumeroAno('');
     setOrigemArquivo('');
     setNumPaginas(undefined);
     setRawText('');
+  };
+
+  const handleReplaceExistingDocFile = async (
+    doc: NormaDocumento,
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setUploadError(null);
+    setSaveFeedback(null);
+    setUpdatingDocId(doc.id);
+
+    try {
+      let extractedText = '';
+      let pages: number | undefined;
+      if (file.name.toLowerCase().endsWith('.pdf') || file.type === 'application/pdf') {
+        const result = await extractTextFromPdfFile(file);
+        extractedText = result.text;
+        pages = result.numPages;
+      } else {
+        extractedText = await file.text();
+      }
+      if (!extractedText.trim()) {
+        setUploadError('Não foi possível extrair texto legível do arquivo selecionado.');
+        return;
+      }
+      const res = onUpdateDocText(doc.id, extractedText, pages);
+      if (!res.ok && res.error) {
+        setUploadError(res.error);
+      }
+      setSelectedDocId(doc.id);
+      if (doc.tipo === 'minuta_decreto' || doc.tipo === 'decreto_vigente') {
+        onSelectActiveDecreto(doc.id);
+      }
+      setSaveFeedback({
+        message: `Texto de "${doc.titulo}" atualizado com "${file.name}" e reauditado.`,
+        savedTipo: doc.tipo,
+      });
+    } catch (err) {
+      setUploadError(
+        err instanceof Error ? `Erro ao atualizar arquivo: ${err.message}` : 'Erro ao ler o arquivo.'
+      );
+    } finally {
+      setUpdatingDocId(null);
+    }
   };
 
   const handleLoadBuiltinPdfText = async (doc: NormaDocumento) => {
@@ -388,7 +409,10 @@ export function AcervoNormativoView({
                 <select
                   id="norma-tipo"
                   value={tipo}
-                  onChange={(e) => setTipo(e.target.value as NormaTipo)}
+                  onChange={(e) => {
+                    setTipo(e.target.value as NormaTipo);
+                    setManualTipoSelected(true);
+                  }}
                   className="w-full px-2.5 py-2 text-xs border border-stone-300 rounded-md bg-white focus:outline-none focus:border-[#1E3A2F]"
                 >
                   <option value="minuta_decreto">Minuta de Decreto</option>
@@ -511,9 +535,22 @@ export function AcervoNormativoView({
               </div>
             )}
             {saveFeedback && (
-              <div className="p-2.5 rounded bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 flex items-center gap-1.5">
-                <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span>{saveFeedback}</span>
+              <div className="p-3 rounded bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 space-y-2">
+                <div className="flex items-start gap-1.5">
+                  <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                  <span>{saveFeedback.message}</span>
+                </div>
+                {(saveFeedback.savedTipo === 'minuta_decreto' ||
+                  saveFeedback.savedTipo === 'decreto_vigente') && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigateTab('auditoria')}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold text-white bg-[#1E3A2F] rounded hover:bg-[#162C23] cursor-pointer"
+                  >
+                    <span>Ver Auditoria da Minuta Atualizada</span>
+                    <ArrowRight className="w-3 h-3" aria-hidden="true" />
+                  </button>
+                )}
               </div>
             )}
 
@@ -666,19 +703,34 @@ export function AcervoNormativoView({
                         )}
 
                         {!doc.builtIn && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              onDeleteDoc(doc.id);
-                              if (selectedDoc?.id === doc.id) {
-                                setSelectedDocId(allDocs[0].id);
-                              }
-                            }}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium text-red-700 bg-white border border-red-200 rounded hover:bg-red-50 cursor-pointer"
-                          >
-                            <Trash2 className="w-3 h-3" aria-hidden="true" />
-                            <span>Remover</span>
-                          </button>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <label className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium text-[#1E3A2F] bg-white border border-stone-300 rounded hover:border-[#1E3A2F] cursor-pointer">
+                              <Upload className="w-3 h-3" aria-hidden="true" />
+                              <span>
+                                {updatingDocId === doc.id ? 'Atualizando...' : 'Atualizar Arquivo'}
+                              </span>
+                              <input
+                                type="file"
+                                accept=".pdf,.txt,.md,application/pdf,text/plain"
+                                onChange={(e) => handleReplaceExistingDocFile(doc, e)}
+                                disabled={updatingDocId === doc.id}
+                                className="sr-only"
+                              />
+                            </label>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onDeleteDoc(doc.id);
+                                if (selectedDoc?.id === doc.id) {
+                                  setSelectedDocId(allDocs[0].id);
+                                }
+                              }}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium text-red-700 bg-white border border-red-200 rounded hover:bg-red-50 cursor-pointer"
+                            >
+                              <Trash2 className="w-3 h-3" aria-hidden="true" />
+                              <span>Remover</span>
+                            </button>
+                          </div>
                         )}
                       </div>
                     </div>
